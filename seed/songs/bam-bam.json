@@ -1,0 +1,41 @@
+{
+  "song": {
+    "slug": "bam-bam",
+    "title": "Bam Bam",
+    "artist": "Sister Nancy",
+    "year": 1982,
+    "album": "One, Two...",
+    "kind": "song",
+    "notes": "Foundational dancehall track. Sister Nancy (Ophlin Russell) toasting over the 'Stalag' riddim — itself a 1973 Winston Riley production at Channel One Studios. Bam Bam is the most-sampled and most-recognized vocal performance over Stalag; one of the most influential female dancehall vocals of all time. Treated here as a dancehall origin node, though the underlying riddim predates it (a deeper origin we may add later).",
+    "media_url": "https://www.youtube.com/watch?v=urdxHHeX3GY"
+  },
+
+  "elements": [
+    {
+      "slug": "bam-bam-stalag-riddim",
+      "name": "Stalag riddim (underlying instrumental)",
+      "category": "rhythm",
+      "description": "The bassline and drum riddim originally cut by Winston Riley in 1973, voiced over by countless artists. In Bam Bam: anchors the entire track and is the element subsequent dancehall and pop tracks descend from.",
+      "role": "central",
+      "notes": "Strictly speaking the Stalag riddim is its own (older) origin; we collapse it into Bam Bam in the seed for now."
+    },
+    {
+      "slug": "bam-bam-toasting-vocal",
+      "name": "Sister Nancy's toasting vocal style",
+      "category": "vocal",
+      "description": "Conversational, melodic-spoken vocal style descended from Jamaican toasting tradition. A reference point for female dancehall vocals through the 90s and 2000s.",
+      "role": "central",
+      "notes": null
+    },
+    {
+      "slug": "bam-bam-hook",
+      "name": "'What a bam bam' hook",
+      "category": "lyric_motif",
+      "description": "The repeating 'what a bam bam' refrain — instantly recognizable lyric motif sampled and interpolated across decades of pop, hip-hop, and dancehall.",
+      "role": "central",
+      "notes": null
+    }
+  ],
+
+  "edges": []
+}

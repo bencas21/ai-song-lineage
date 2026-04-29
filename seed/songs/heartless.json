@@ -1,0 +1,90 @@
+{
+  "song": {
+    "slug": "heartless",
+    "title": "Heartless",
+    "artist": "Kanye West",
+    "year": 2008,
+    "album": "808s & Heartbreak",
+    "kind": "song",
+    "notes": "Single from Kanye West's '808s & Heartbreak' — the album that pushed melodic Auto-Tuned rap singing into the mainstream and made the TR-808 the dominant percussion sound of late-2000s and 2010s rap. Produced by Kanye West and No I.D. Heartless and the album are widely cited as a turning point for melodic rap (Drake, The Weeknd, Travis Scott all credit it as direct influence).",
+    "media_url": "https://www.youtube.com/watch?v=Co0tTeuUVhU"
+  },
+
+  "elements": [
+    {
+      "slug": "heartless-tr-808-kick",
+      "name": "Booming TR-808 sub-bass kick",
+      "category": "timbre",
+      "description": "Long-decay, sub-bass-heavy 808 kick used as both percussion and bass line. The signature timbre of the entire 808s & Heartbreak album.",
+      "role": "central",
+      "notes": null
+    },
+    {
+      "slug": "heartless-autotune-melodic-singing",
+      "name": "Auto-Tuned melodic vocal (sung-rap)",
+      "category": "vocal",
+      "description": "Kanye singing through Auto-Tune — not for the snap-to-pitch glitch (Cher/Believe lineage) but to enable a non-trained vocalist to deliver melodic lines. A pivotal vocal mode for the melodic-rap era that follows.",
+      "role": "central",
+      "notes": "Different use of Auto-Tune than Cher's Believe — same instrument, different technique. Worth distinguishing in the lineage."
+    },
+    {
+      "slug": "heartless-clap-percussion",
+      "name": "clap secondary percussion",
+      "category": "rhythm",
+      "description": "Crisp clap samples as the primary backbeat element, sitting where a snare normally would. Common across 808s & Heartbreak.",
+      "role": "feature",
+      "notes": null
+    },
+    {
+      "slug": "heartless-ammonia-avenue-loop",
+      "name": "Looped orchestral synth motif sampled from Alan Parsons Project 'Ammonia Avenue' (1984)",
+      "category": "sample",
+      "description": "The melodic backbone of the entire track is a looped synth/orchestral motif lifted from The Alan Parsons Project's 'Ammonia Avenue' (1984, title track of the album of the same name). The sample carries the harmonic and melodic content under the Auto-Tuned vocal.",
+      "role": "central",
+      "notes": "Sample confirmed via WhoSampled (https://www.whosampled.com/sample/856/). TODO: add 'Ammonia Avenue' by Alan Parsons Project as its own seed node, then create a direct_sample edge from there to this element."
+    }
+  ],
+
+  "edges": [
+    {
+      "from_song": "tr-808",
+      "from_element": "tr-808-kick-drum",
+      "to_song": "heartless",
+      "to_element": "heartless-tr-808-kick",
+      "edge_type": "instrument_use",
+      "confidence": "high",
+      "is_contested": false,
+      "rationale": "Heartless and the entire 808s & Heartbreak album are built on TR-808 kick samples (the album title is literal). The 808 kick is used as both the percussive low end and the harmonic bass line throughout.",
+      "sources": [
+        {
+          "url": "https://en.wikipedia.org/wiki/808s_%26_Heartbreak",
+          "source_type": "wikipedia",
+          "quote": "The 808 of the title is a reference to the Roland TR-808 drum machine, used heavily in the album. Drawing inspiration from 1980s synth-pop and electropop performers such as Phil Collins, Gary Numan, TJ Swan, and Boy George, West felt that the 808 was a resourceful instrument that could be used to evoke emotion; the concept was introduced to him by Jon Brion.[13][14] West utilized the sounds created by the 808 and manipulated its pitch to produce a distorted, electronic sound, an effect he referred to as \"heartbreak\".",
+          "author": null,
+          "publication": "Wikipedia",
+          "published_year": null
+        }
+      ]
+    },
+    {
+      "from_song": "antares-auto-tune",
+      "from_element": "antares-auto-tune-software",
+      "to_song": "heartless",
+      "to_element": "heartless-autotune-melodic-singing",
+      "edge_type": "instrument_use",
+      "confidence": "high",
+      "is_contested": false,
+      "rationale": "Kanye West uses Auto-Tune throughout Heartless and 808s & Heartbreak — but distinct from the Cher 'Believe' lineage. Where Believe uses retune-zero for the snap effect, Kanye uses Auto-Tune to enable melodic singing as a non-trained vocalist. Same software, different technique. (T-Pain bridges these two uses chronologically; T-Pain is not yet in this seed corpus.)",
+      "sources": [
+        {
+          "url": "https://en.wikipedia.org/wiki/808s_%26_Heartbreak",
+          "source_type": "wikipedia",
+          "quote": "West employed the voice-audio processor technology of Auto-Tune. He had experimented with it on his 2004 debut album The College Dropout, specifically the background vocals of \"Jesus Walks\" and \"Never Let Me Down\", but he had not used the technology for lead vocals until 2008. \"We were working on the remixes for Lil Wayne's 'Lollipop' and Young Jeezy's 'Put On' and he fell in love with the Auto-Tune\", producer Mike Dean recalled.[15] West used the technology to enhance his singing on the album, creating a robotic effect. Speaking to Rolling Stone, West stated, \"I wanted to use it as a tool to express emotion and I think I succeeded in that.\"[16]",
+          "author": null,
+          "publication": "Wikipedia",
+          "published_year": null
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg15
+    container_name: music_lineage_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: music
+      POSTGRES_PASSWORD: music
+      POSTGRES_DB: music_lineage
+    ports:
+      # Host 5433 → container 5432 to avoid clashing with any local Postgres on 5432.
+      - "5433:5432"
+    volumes:
+      - ./db/data:/var/lib/postgresql/data
+      # Files in /docker-entrypoint-initdb.d/ run once on first container init.
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U music -d music_lineage"]
+      interval: 5s
+      timeout: 3s
+      retries: 10

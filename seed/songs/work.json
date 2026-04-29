@@ -1,0 +1,71 @@
+{
+  "song": {
+    "slug": "work",
+    "title": "Work",
+    "artist": "Rihanna featuring Drake",
+    "year": 2016,
+    "album": "Anti",
+    "kind": "song",
+    "notes": "Rihanna's dancehall-pop crossover lead single from Anti. Produced by Boi-1da, Sevn Thomas, Kuk Harrell, with PARTYNEXTDOOR co-writing. Reached #1 on Billboard Hot 100. Notable for Rihanna's partial-patois vocal delivery and a riddim-style instrumental that explicitly draws on Jamaican dancehall tradition. The dancehall connection is genre-level (stylistic descent from the dancehall lineage Sister Nancy 'Bam Bam' represents) rather than a direct interpolation.",
+    "media_url": "https://www.youtube.com/watch?v=HL1UzIK-flA"
+  },
+
+  "elements": [
+    {
+      "slug": "work-dancehall-riddim",
+      "name": "Dancehall-style riddim instrumental",
+      "category": "rhythm",
+      "description": "Sparse, syncopated rhythm built around a kick-and-snare pattern with reggae/dancehall feel — bass and percussion arranged in riddim-style call-and-response with the vocal.",
+      "role": "central",
+      "notes": null
+    },
+    {
+      "slug": "work-rihanna-patois-vocal",
+      "name": "Rihanna's partial-patois vocal delivery",
+      "category": "vocal",
+      "description": "Rihanna delivering the chorus and verses in partial Jamaican Patois (her Bajan background gives her access to a related Caribbean vocal register). The vocal style sits in conversation with the dancehall toasting tradition.",
+      "role": "central",
+      "notes": null
+    },
+    {
+      "slug": "work-call-response-hook",
+      "name": "Repetitive call-and-response chorus structure",
+      "category": "arrangement",
+      "description": "The hook builds on a small lyrical phrase ('work, work, work...') repeated in a call-and-response pattern with the underlying riddim — a structural device with deep roots in Jamaican vocal tradition.",
+      "role": "central",
+      "notes": null
+    },
+    {
+      "slug": "work-keyboard-riff",
+      "name": "Looped major-key keyboard/organ melodic riff",
+      "category": "melody",
+      "description": "Short, upbeat looping keyboard/organ phrase that underpins the entire track and carries the harmonic + melodic content. Has the character of a sampled or interpolated 1990s dancehall riddim riff, but the specific source is unconfirmed.",
+      "role": "central",
+      "notes": "Surfaced by the Decomposer agent on a phase 2 test run; not yet researched. Phase 3 Researcher should determine whether this is an original composition by Boi-1da/Sevn Thomas or an interpolation of an earlier dancehall riddim — if the latter, add an edge to that riddim node."
+    }
+  ],
+
+  "edges": [
+    {
+      "from_song": "bam-bam",
+      "from_element": "bam-bam-stalag-riddim",
+      "to_song": "work",
+      "to_element": "work-dancehall-riddim",
+      "edge_type": "stylistic_homage",
+      "confidence": "medium",
+      "is_contested": false,
+      "rationale": "Work's instrumental draws on dancehall riddim conventions — the sparse syncopated kick/snare pattern, the call-and-response structure, the genre's overall feel. This is a genre-level descent (stylistic_homage), not a direct interpolation of the Stalag riddim. Sister Nancy 'Bam Bam' stands here as a representative ancestor of the dancehall lineage Work draws from.",
+      "sources": [
+        {
+          "url": "https://en.wikipedia.org/wiki/Work_(Rihanna_song)",
+          "source_type": "wikipedia",
+          "quote": "\"Work\" was written by PartyNextDoor, Drake, Rihanna, Monte Moir, Rupert \"Sevn\" Thomas, Allen Ritter and Matthew Samuels, and was produced by Boi-1da, Sevn Thomas, Ritter, Kuk Harrell and Noah \"40\" Shebib.[7] In the summer of 2015, Thomas, Ritter, Boi-1da, and Martin Mason, among others, stayed at Drake's house in Los Angeles for a mid-week period. Thomas described the time spent at the home as a \"beat factory, everyone was sitting there working and collaborating with each other.\"[8]\\n\\nThomas created a beat which was dancehall-influenced; he later played it for Boi-1da to which he positively responded, \"We're both Jamaican-Canadian. It was just something in our DNA, so it woke him up, and we started remembering all these old dancehall songs from the '90s.\" Boi-1da came up with an idea for sampling an \"old school dancehall rhythm\" and after that the chords were made with Ritter and past it, \"everything went organically\".",
+          "author": null,
+          "publication": "Wikipedia",
+          "published_year": null
+        }
+      ]
+    }
+  ]
+}
+
