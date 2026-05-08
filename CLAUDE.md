@@ -36,11 +36,13 @@ Cost cap: $3/submission (`MAX_COST_PER_SUBMISSION_USD` in `.env`). Orchestrator 
 | 6 — Editor | done | Sonnet hostile prompt; rejects diffs with weak sources, duplicates, contested claims |
 | 7 — Orchestrator | done | Plain Python; coordinates full pipeline, tracks cost, manages submission state |
 | 8 — Validate at scale | done | 68% element approval rate across ~70 songs; 0% rejection; $0.55-0.70/song |
-| **9 — TypeScript API** | **next** | Express + TypeScript API layer; reads from same Postgres the pipeline writes to |
+| 9 — TypeScript API | done | Express + TypeScript API; 5 routes; typed queries; `tsc --noEmit` clean |
+| **10 — React frontend** | **next** | React + Vite + TypeScript; talks to Express API; graph visualization |
+| 9.5 — Recursive expansion | later | Auto-expand graph backward from new nodes; `--recursive` flag; after frontend |
 
 ## Phase methodology — agent-first
 
-The plan validates AI quality risk first. **Phases 0–8 = no UI, no FastAPI**, just CLI scripts and the agent pipeline. Phase 9 wraps the working pipeline in an Express/TypeScript API. Phase 10 adds the React frontend. The frontend folder does not exist until phase 10 — do not create it earlier.
+The plan validates AI quality risk first. **Phases 0–8 = no UI, no FastAPI**, just CLI scripts and the agent pipeline. Phase 9 built the Express/TypeScript API. Phase 10 adds the React frontend. The frontend folder does not exist until phase 10 — do not create it earlier.
 
 All three decision points passed:
 - End of phase 2: Decomposer producing usable output? **Yes — passed.**
