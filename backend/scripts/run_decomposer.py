@@ -98,14 +98,21 @@ def main() -> int:
     parser.add_argument("--year", type=int, default=None, help="Year hint (optional).")
     parser.add_argument("--context", default=None, help="Extra context to disambiguate (optional).")
     parser.add_argument(
-        "--model", default="claude-sonnet-4-6", help="Model id (default: claude-sonnet-4-6)."
+        "--model", default=None, help="Model id override (default: auto — Haiku with context, Sonnet without)."
     )
     parser.add_argument(
         "--json", action="store_true", help="Print raw JSON instead of the pretty table."
     )
+    parser.add_argument(
+        "--skip-prefetch", action="store_true",
+        help="Skip Wikipedia/Genius pre-fetch (pure recall mode, uses Sonnet)."
+    )
     args = parser.parse_args()
 
-    decomposer = ElementDecomposer(model=args.model)
+    kwargs = {}
+    if args.model:
+        kwargs["model"] = args.model
+    decomposer = ElementDecomposer(skip_prefetch=args.skip_prefetch, **kwargs)
     out = decomposer.decompose(
         song_title=args.title,
         song_artist=args.artist,
@@ -117,6 +124,12 @@ def main() -> int:
         print(json.dumps(out.raw_json, indent=2))
     else:
         render_pretty(out, args.title, args.artist)
+        if out.prefetch_llm:
+            pf = out.prefetch_llm
+            console.print(
+                f"[dim]prefetch: ${pf.cost_usd:.5f} · "
+                f"{pf.web_search_requests} searches · {pf.web_fetch_requests} fetches[/dim]"
+            )
     return 0
 
 

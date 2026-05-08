@@ -13,7 +13,7 @@ from sqlalchemy import (
     Text,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -21,20 +21,27 @@ class Base(DeclarativeBase):
     pass
 
 
-class Song(Base):
-    __tablename__ = "songs"
+class Node(Base):
+    __tablename__ = "nodes"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     slug: Mapped[str] = mapped_column(Text, unique=True)
     title: Mapped[str] = mapped_column(Text)
-    artist: Mapped[str] = mapped_column(Text)
+    artist: Mapped[str | None] = mapped_column(Text, nullable=True)
     year: Mapped[int | None] = mapped_column(Integer, nullable=True)
     album: Mapped[str | None] = mapped_column(Text, nullable=True)
     kind: Mapped[str] = mapped_column(Text, default="song")
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metadata_: Mapped[dict | None] = mapped_column("metadata", JSONB, nullable=True)
+    genres: Mapped[list[str] | None] = mapped_column(ARRAY(Text), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     media_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# Keep Song as an alias for backward compatibility in code that references it.
+Song = Node
 
 
 class Element(Base):
@@ -45,15 +52,15 @@ class Element(Base):
     name: Mapped[str] = mapped_column(Text)
     category: Mapped[str] = mapped_column(Text)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    embedding: Mapped[Any | None] = mapped_column(Vector(1536), nullable=True)
+    embedding: Mapped[Any | None] = mapped_column(Vector(3072), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class SongElement(Base):
-    __tablename__ = "song_elements"
+class NodeElement(Base):
+    __tablename__ = "node_elements"
 
-    song_id: Mapped[int] = mapped_column(
-        BigInteger, ForeignKey("songs.id", ondelete="CASCADE"), primary_key=True
+    node_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("nodes.id", ondelete="CASCADE"), primary_key=True
     )
     element_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("elements.id", ondelete="CASCADE"), primary_key=True
@@ -61,6 +68,10 @@ class SongElement(Base):
     role: Mapped[str | None] = mapped_column(Text, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# Keep SongElement as an alias for backward compatibility.
+SongElement = NodeElement
 
 
 class Submission(Base):
@@ -77,6 +88,7 @@ class Submission(Base):
     validator_output: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     integrator_diff: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     editor_verdict: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    research_context: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     cost_usd_total: Mapped[Decimal] = mapped_column(Numeric(8, 4), default=Decimal("0"))
     cost_usd_by_agent: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -90,10 +102,14 @@ class LineageEdge(Base):
     __tablename__ = "lineage_edges"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    from_song_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("songs.id"))
-    from_element_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("elements.id"))
-    to_song_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("songs.id"))
-    to_element_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("elements.id"))
+    from_node_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("nodes.id"))
+    from_element_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("elements.id"), nullable=True
+    )
+    to_node_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("nodes.id"))
+    to_element_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("elements.id"), nullable=True
+    )
     edge_type: Mapped[str] = mapped_column(Text)
     confidence: Mapped[str] = mapped_column(Text, default="medium")
     is_contested: Mapped[bool] = mapped_column(Boolean, default=False)

@@ -12,18 +12,18 @@ This document assumes you've read the rough draft plan already.
 
 There are three different uses of AI in this project, and they need different tools.
 
-**For the agents (the production system):** Claude Sonnet for serious reasoning agents, Claude Haiku for cheap structural agents, with a different family for the validator. Specifically:
+**For the agents (the production system):** Claude Sonnet for serious reasoning agents, Claude Haiku for cheap structural agents, with a different model family for the Researcher/Validator pair. Specifically:
 
 | Agent | Model | Why |
 |-------|-------|-----|
-| Element Decomposer | Claude Sonnet | Needs music knowledge + structured output; Sonnet is reliable on this |
-| Lineage Researcher | Claude Sonnet with extended thinking + web search | Hardest task; needs synthesis across many sources |
-| Source Validator | GPT-5 or Gemini 2.5 Pro | Different family from researcher to break shared bias; needs real web fetching |
+| Element Decomposer | Claude Haiku (with Sonnet fallback) | Extraction task with pre-fetched context; Haiku is sufficient when grounded by Wikipedia/Genius data |
+| Lineage Researcher | **Gemini 2.5 Pro** (default) or Claude Sonnet (`--sonnet-researcher`) | Hardest task; Gemini's Google Search grounding is free (≤1500/day) and effective; 2× cheaper than Sonnet |
+| Source Validator | **Gemini 2.5 Flash** (default) or Claude Sonnet (`--sonnet-validator`) | Gemini's url_context tool bypasses paywalls; Flash is cheapest option for fetch+verify |
 | Graph Integrator | Claude Haiku | Pure structural/entity-resolution task; cheap |
 | Editor / Critic | Claude Sonnet with hostile prompt | Needs strong reasoning to find subtle problems |
 | Orchestrator | No LLM — plain code | Coordination, not reasoning |
 
-The Validator using a different model family is genuinely important. If Researcher and Validator are both Claude, they share biases and the Validator will rubber-stamp what looks plausible to the Researcher. Cross-model validation is more rigorous.
+The Researcher and Validator both use Gemini for web grounding (Google Search, url_context). Claude handles structured reasoning (Decomposer, Integrator, Editor). `--sonnet-researcher` and `--sonnet-validator` flags allow switching individual agents to Claude for comparison runs.
 
 **For coding assistance (your dev workflow):**
 
@@ -38,8 +38,8 @@ A reasonable workflow: use Claude Code for actual implementation. Use Cursor for
 You'll need:
 
 1. **Anthropic API key** — for Claude Sonnet and Haiku in the agents. Get from console.anthropic.com.
-2. **OpenAI or Google API key** — for the cross-model validator. Get from platform.openai.com or aistudio.google.com.
-3. **Web search** — Anthropic's web search tool is built into the API. No separate key needed.
+2. **Google API key** — for Gemini 2.5 Pro (Researcher or Validator, depending on mode) and Gemini embedding API (element matching). Get from aistudio.google.com.
+3. **Web search** — Gemini uses Google Search grounding (free). Anthropic's web_search tool is built into the API ($0.01/request). No separate keys needed for either.
 
 Set up a billing alert at a reasonable threshold (start with $100/month). API costs sneak up.
 
@@ -48,13 +48,12 @@ Set up a billing alert at a reasonable threshold (start with $100/month). API co
 ## Tech Stack — Final Decisions
 
 ```
-Language:         Python 3.11+
-Backend:          FastAPI (added in later phases)
+Agent pipeline:   Python 3.11+ (stays Python — LLM SDKs are Python-native)
+API layer:        Express + TypeScript (Node.js) — added in later phases
 Database:         Postgres 15+ (with pgvector for embedding similarity)
 Frontend:         React + Vite + TypeScript (added in later phases)
-Graph viz:        Sigma.js (added in later phases)
-Styling:          Tailwind CSS (added in later phases)
-LLM SDKs:         anthropic-python, openai-python
+Graph viz:        Sigma.js or d3-force (added in later phases)
+LLM SDKs:         anthropic-python, google-generativeai (Python, agent pipeline only)
 Web research:     Anthropic web_search + web_fetch tools
 Hosting (dev):    Local Postgres, Python scripts
 Hosting (prod):   Railway or Render for backend+db, Vercel for frontend (later)
@@ -63,9 +62,10 @@ Queue:            Postgres-based job queue for now (don't add Redis yet)
 
 **Key choices explained:**
 
+- **Two backends, one database.** The Python agent pipeline writes to Postgres (decompose, research, validate, integrate). The TypeScript Express API reads from the same Postgres and serves data to the frontend. They share the DB, not code.
+- **TypeScript API instead of FastAPI.** A secondary goal of this project is learning TypeScript fullstack (async/await, types, Express patterns, React). The API layer is where that learning happens. The Python pipeline doesn't change.
 - Postgres over Neo4j. The graph is small enough that Postgres handles it fine. Avoiding a second database keeps complexity down.
 - pgvector for element similarity. Used to dedupe similar element names without a separate vector store.
-- Sigma.js over D3. Purpose-built for graph rendering. Defer this until you need it.
 - Don't add Redis or background job systems. Postgres-based queue is enough for v1.
 
 ---
@@ -74,68 +74,147 @@ Queue:            Postgres-based job queue for now (don't add Redis yet)
 
 ```
 music-lineage/
+├── docker-compose.yml         # Postgres 15 + pgvector
+├── db/init.sql                # Canonical schema (single source of truth)
+├── docs/
+│   └── agent-specs.md         # I/O contracts for the 5 agents
 ├── backend/
 │   ├── pyproject.toml
 │   ├── src/
-│   │   ├── config.py            # env vars, settings
+│   │   ├── config.py          # env vars, settings (pydantic-settings)
 │   │   ├── db/
-│   │   │   ├── models.py        # SQLAlchemy models
-│   │   │   ├── migrations/      # Alembic migrations
-│   │   │   └── session.py
+│   │   │   ├── session.py     # SQLAlchemy engine + session factory
+│   │   │   └── models.py      # ORM models (Node, Element, NodeElement, LineageEdge, etc.)
 │   │   ├── agents/
-│   │   │   ├── base.py          # base agent class, common helpers
-│   │   │   ├── decomposer.py    # ElementDecomposer
-│   │   │   ├── researcher.py    # LineageResearcher
-│   │   │   ├── validator.py     # SourceValidator
-│   │   │   ├── integrator.py    # GraphIntegrator
-│   │   │   ├── editor.py        # EditorCritic
-│   │   │   └── orchestrator.py  # Pipeline coordinator
+│   │   │   ├── decomposer.py
+│   │   │   ├── researcher.py  # Gemini 2.5 Pro (default) or Sonnet
+│   │   │   ├── validator.py   # Sonnet (default) or Gemini 2.5 Pro
+│   │   │   ├── integrator.py  # Haiku + pg_trgm + embedding candidates
+│   │   │   ├── editor.py
+│   │   │   └── orchestrator.py
 │   │   ├── prompts/             # markdown prompt files
 │   │   │   ├── decomposer.md
 │   │   │   ├── researcher.md
+│   │   │   ├── researcher_gemini.md
 │   │   │   ├── validator.md
 │   │   │   ├── integrator.md
 │   │   │   └── editor.md
-│   │   ├── services/
-│   │   │   ├── llm.py           # LLM client wrappers, cost tracking
-│   │   │   ├── search.py        # web search helpers
-│   │   │   └── graph_ops.py     # graph manipulation
-│   │   └── main.py              # FastAPI app entry (added later)
+│   │   └── services/
+│   │       ├── llm.py           # Anthropic + Gemini wrappers with cost tracking
+│   │       ├── embedding.py     # Gemini embedding for element matching
+│   │       └── youtube.py       # YouTube Data API v3 for media_url
 │   ├── scripts/
-│   │   ├── run_pipeline.py      # CLI to run the agent pipeline on a song
-│   │   ├── add_seed_song.py     # CLI for manually adding seed entries
-│   │   └── inspect_db.py        # CLI to inspect graph state
+│   │   ├── run_pipeline.py      # Full orchestrator CLI (all agents end-to-end)
+│   │   ├── run_decomposer.py    # Single-agent CLI
+│   │   ├── run_researcher.py    # Single-agent CLI
+│   │   ├── run_validator.py     # Single-agent CLI
+│   │   ├── run_integrator.py    # Single-agent CLI
+│   │   ├── run_editor.py        # Single-agent CLI
+│   │   ├── add_seed_song.py     # Seed JSON loader (idempotent)
+│   │   ├── apply_diff.py        # Apply a saved diff to the DB
+│   │   ├── inspect_db.py        # Pretty-print graph state
+│   │   ├── pipeline_stats.py    # Approval rate, cost, verdict breakdown
+│   │   ├── clear_submissions.py # Reset submissions for fresh baseline
+│   │   ├── test_llm.py          # Phase 0 LLM smoke test
+│   │   └── test_db.py           # Phase 0 DB smoke test
 │   └── tests/
-├── frontend/                    # NOT BUILT UNTIL PHASE 4
+├── api/                         # TypeScript Express API (phase 8)
+│   ├── package.json
+│   ├── tsconfig.json
+│   └── src/
+│       ├── index.ts             # Express app entry
+│       ├── routes/
+│       │   ├── graph.ts
+│       │   ├── nodes.ts
+│       │   ├── elements.ts
+│       │   └── submissions.ts
+│       ├── db/
+│       │   └── client.ts        # Postgres connection
+│       └── types/
+│           └── index.ts         # TypeScript interfaces (Node, Element, Edge, etc.)
+├── frontend/                    # React + Vite + TypeScript (phase 9)
+│   ├── package.json
+│   ├── tsconfig.json
+│   └── src/
+│       ├── api/
+│       │   └── client.ts        # Typed API fetch calls
+│       ├── components/
+│       └── App.tsx
+├── db/
+│   └── init.sql                 # Canonical schema
 ├── seed/
-│   ├── songs/                   # one JSON per seed song
-│   └── README.md
+│   └── songs/
+│       └── _schema.md           # Seed JSON format docs (seeds deleted; pipeline creates nodes now)
+├── output/diffs/                # Pipeline diff output (per-submission JSON)
 ├── docs/
-│   ├── architecture.md
-│   ├── agent-specs.md
-│   └── prompts/                 # prompt iteration history
+│   └── agent-specs.md
 └── README.md
 ```
 
-The frontend folder doesn't exist until phase 4. Don't create it earlier or you'll be tempted to work on it.
+The `api/` folder doesn't exist until phase 8. The `frontend/` folder doesn't exist until phase 9. Don't create them earlier.
 
 ---
 
-## Database Schema
+## Graph Design — Multi-Type Nodes
+
+**Decision (updated):** The graph supports four node types: **song**, **album**, **artist**, and **instrument**. This replaced the original songs-only design after phases 0–7 proved that real lineage chains naturally pass through non-song waypoints (instruments like the TR-808, artists who pioneered techniques like DJ Screw).
+
+| Kind | Description | `artist` field | `year` field |
+|---|---|---|---|
+| `song` | A specific recording (default) | Artist/band | Release year |
+| `album` | Album (when one track can't represent an innovation) | Artist/band | Release year |
+| `artist` | Artist/producer (influence bridges or terminals) | null | null |
+| `instrument` | Physical instrument or software | null | Invention year |
+
+**Why multi-type works better than songs-only:**
+
+- Techniques spread through people — a `technique_descent` edge from DJ Screw → chopped-and-screwed is more accurate than inventing a "representative song" for the technique's origin.
+- Instruments ARE origin nodes. The TR-808 is an instrument, not a song. Forcing it into a song node was always a hack.
+- Artist-to-artist `influenced_by` edges use a **relaxed evidence bar** — a Wikipedia statement like "Metro Boomin cites Lex Luger as an influence" is sufficient. This is well-sourced but doesn't fit the song-to-song model.
+- Any node type can be terminal (origin). An artist who invented a technique, an instrument whose creation marks the start of a sound, or a foundational recording — all are valid chain endpoints.
+
+**Edge types:**
+
+| Edge type | Typical from → to | Element refs required? |
+|---|---|---|
+| `sampled` | song → song | Yes |
+| `interpolated` | song → song | Yes |
+| `covered` | song → song | Yes |
+| `technique_descent` | song → song | Yes |
+| `influenced_by` | artist → artist | No |
+| `first_used_on` | instrument → song/album | No |
+| `popularized_by` | instrument → artist | No |
+| `stylistic_homage` | any → any | Optional |
+| `parallel_evolution` | any → any | Optional |
+
+**What makes an interesting edge (prioritized):**
+
+| Lineage type | Interesting? | Sourceable? | Priority |
+|---|---|---|---|
+| Specific samples/sounds | Very | Very (WhoSampled, interviews) | Highest |
+| Technology/instrument adoption | High | High (gear interviews, studio docs) | High |
+| Technique crossing genres | Very high | Medium (journalism, documentaries) | High |
+| Producer lineage (mentor → protégé) | High | Medium-high (interviews) | Medium |
+| "Movement X influenced Y" | Low | Low (contested, fuzzy) | Skip |
+| Cultural events | High in theory | Low (essayistic) | Skip |
+
+The pipeline optimizes for one question per element: **"Where did this specific sound come from, and can you prove it?"**
+
+---
 
 Same as before — see the implementation doc. Build this in phase 0 because the agents need it for entity resolution.
 
 ```sql
--- (full schema from previous doc)
--- songs, elements, song_elements, lineage_edges, edge_sources, submissions
--- See music-lineage-implementation.md for the complete SQL
+-- (full schema in db/init.sql — the single source of truth)
+-- nodes (song/album/artist/instrument), elements, node_elements,
+-- lineage_edges, edge_sources, submissions, agent_runs
 ```
 
 ---
 
 ## Build Phases (Agent-First Order)
 
-### Phase 0 — Foundation (3-5 days)
+### Phase 0 — Foundation (3-5 days) ✅ DONE
 
 Goal: Database exists, you can call LLMs from Python, basic project structure is in place.
 
@@ -156,7 +235,7 @@ Verification:
 
 ---
 
-### Phase 1 — Manual Seed via Scripts (3-5 days)
+### Phase 1 — Manual Seed via Scripts (3-5 days) ✅ DONE
 
 Goal: Add 10-15 seed songs to the database via CLI scripts. This gives the agents something to integrate against.
 
@@ -187,7 +266,7 @@ Verification:
 
 ---
 
-### Phase 2 — Element Decomposer Agent (1 week)
+### Phase 2 — Element Decomposer Agent (1 week) ✅ DONE
 
 Goal: Get the first agent working well on real songs.
 
@@ -212,7 +291,7 @@ Verification:
 
 ---
 
-### Phase 3 — Lineage Researcher Agent (1-2 weeks)
+### Phase 3 — Lineage Researcher Agent (1-2 weeks) ✅ DONE
 
 Goal: The hardest agent — research lineage chains for individual elements.
 
@@ -237,7 +316,7 @@ Verification:
 
 ---
 
-### Phase 4 — Source Validator Agent (1 week)
+### Phase 4 — Source Validator Agent (1 week) ✅ DONE
 
 Goal: Cross-model validation that catches hallucinated sources and weak chains.
 
@@ -262,7 +341,9 @@ Verification:
 
 ---
 
-### Phase 5 — Graph Integrator + Orchestrator (1 week)
+### Phase 5 — Graph Integrator + Orchestrator (1 week) ✅ DONE
+
+> **Note (2026-05-05):** Phase 5 was split during implementation. The Integrator (phase 5), Editor (phase 6), and Orchestrator (phase 7) are now separate phases. All complete. Additionally, the graph was expanded from songs-only to multi-type nodes (song, album, artist, instrument) during the phase 5–7 iteration cycle — see "Graph Design" section above.
 
 Goal: Full pipeline running end-to-end via CLI. Outputs a structured diff to a file. Diff is reviewed manually before applying.
 
@@ -290,7 +371,7 @@ Verification:
 
 ---
 
-### Phase 6 — Editor / Critic Agent (3-5 days)
+### Phase 6 — Editor / Critic Agent (3-5 days) ✅ DONE
 
 Goal: Automated review that approves clean diffs and flags problematic ones.
 
@@ -310,70 +391,105 @@ Verification:
 
 ---
 
-### Phase 7 — Validate the Whole System with Real Submissions (1-2 weeks)
+### Phase 7 — Validate the Whole System with Real Submissions (1-2 weeks) ✅ DONE
 
 Goal: Stress-test the agent pipeline on a wide variety of songs to find failure modes before building UI on top of it.
 
-Tasks:
-1. Pick 30-50 real songs across different eras, genres, and complexity levels
-2. Run the pipeline on each via the CLI
-3. Track:
-   - How many succeeded?
-   - How many produced approvable output?
-   - What were the common failure modes?
-   - What's the actual cost per submission?
-4. Iterate on prompts and orchestration based on findings
-5. By end of phase, you should be able to claim: "X% of submitted songs produce approvable lineage chains."
+Results (2026-05-07): 8 batch runs across ~70 songs. Final metrics:
+- **68% element auto-approval rate** (above 60% target)
+- **0% rejection rate** — all needs_review items are borderline, not garbage
+- **Cost: ~$0.55-0.70/song** (3 elements, past free grounding tier)
+- Common failure modes identified and documented (session musician credits, generic drum patterns, music theory labels)
+- Decision: **Proceed to Phase 8.** The pipeline works.
 
-Verification:
-- 60%+ of submissions produce approvable diffs
-- Cost per submission is sustainable for your budget
-- Common failure modes are identified and documented
-
-**This is the real test of feasibility.** If you make it through phase 7 with good numbers, the project works. The remaining phases are execution. If phase 7 reveals that the agents fundamentally can't produce good output at scale, you've spent ~6 weeks finding out instead of 6 months. That's the right outcome.
+Key optimizations applied during validation:
+- Gemini 2.5 Pro confirmed as Researcher (cheaper, equal quality to Sonnet)
+- Gemini 2.5 Flash as Validator (url_context for paywall bypass, cheaper)
+- Decomposer prefetch filters session musician credits
+- Auto-approve bypass when Validator fully verifies all sources
+- Editor defers to Validator on technique_descent chains
+- Contextual confidence tier for landmark nodes
 
 ---
 
-### Phase 8 — Backend API + Submission Pipeline (1 week)
+### Phase 8 — TypeScript API Layer (1-2 weeks) ⬅️ NEXT
 
-Goal: Wrap the working agent pipeline in a real API. No frontend yet.
+Goal: Build the Express + TypeScript API that reads from the same Postgres the Python pipeline writes to. This is where TypeScript learning begins.
+
+**Why TypeScript here (not Python/FastAPI):** A secondary goal of this project is learning TypeScript fundamentals — async/await, types, fullstack patterns. The API layer is the right place to learn because it's pure CRUD + graph queries, not LLM orchestration. The Python agent pipeline stays as-is.
 
 Tasks:
-1. Add FastAPI to the project
-2. Create `api/submissions.py` with `POST /submissions` (accepts song title + artist, kicks off pipeline as background job)
-3. Create `api/submissions.py` with `GET /submissions/{id}` (returns pipeline status and result)
-4. Create `api/graph.py` with endpoints for graph queries:
-   - `GET /graph/full` — returns nodes + edges for visualization
-   - `GET /songs/{id}` — song detail with elements and edges
-   - `GET /elements/{id}` — element detail with lineage tree
-5. Wire submissions to run the pipeline async via Postgres-based queue
-6. Test all endpoints with curl
+1. Create `api/` folder at repo root. Set up Node.js + TypeScript + Express project (`package.json`, `tsconfig.json`)
+2. Define TypeScript interfaces for songs, elements, edges, submissions (mirrors the Postgres schema)
+3. Set up a Postgres client (e.g., `pg` or `postgres.js`) with typed queries
+4. Create API routes:
+   - `GET /api/graph` — returns nodes + edges for visualization
+   - `GET /api/songs/:id` — song detail with elements and edges
+   - `GET /api/elements/:id` — element detail with lineage connections
+   - `POST /api/submissions` — accepts song title + artist, inserts a submission row for the Python pipeline to pick up
+   - `GET /api/submissions/:id` — returns pipeline status and result
+5. Learn and apply async/await patterns for all DB queries
+6. Test all endpoints with curl or a REST client
+7. Wire the Python orchestrator to poll for `queued` submissions (or keep using CLI — the API just inserts rows)
 
 Verification:
-- POST a song to /submissions, get a submission ID
-- Poll GET /submissions/{id}, see status progression
-- After completion, GET /graph/full returns the updated graph
+- `GET /api/graph` returns the seed corpus as JSON
+- `GET /api/songs/:id` returns a song with its elements and edges
+- TypeScript compiler catches type errors (no `any` escape hatches)
+- You understand how async/await works in Express route handlers
+
+**Learning milestones in this phase:**
+- Writing TypeScript interfaces from scratch
+- Understanding `async (req, res) => {}` patterns
+- Connecting to Postgres from Node.js
+- Error handling with try/catch in async functions
+
+#### Phase 8 extension — Recursive Graph Expansion
+
+**Vision:** A submission doesn't just add one song's lineage. Every new song node the Integrator creates (a previously-unknown ancestor) becomes a candidate for its own pipeline run, expanding the tree backward automatically until all branches reach known seeds or documented origins.
+
+**How it works:**
+1. After `apply_diff()` commits a new song node that was `create_new` (not a seed), enqueue it as a candidate for recursive expansion.
+2. The Orchestrator checks: is this song already a fully-researched node (has outgoing lineage edges)? If yes, skip. If no, submit it to the full Decomposer → Researcher → Validator → Integrator → Editor pipeline.
+3. **Termination anchors:** Any song already in the DB (seed corpus or previously researched) stops the recursion — its lineage is already known. Songs with `song_kind = "instrument"` also terminate (instruments are origins by definition).
+4. **Cost guard:** Add a `max_depth` parameter (default 3) and a `tree_budget_usd` cap per root submission. Abort recursive expansion when either limit is hit; log the cutoff in the submission record.
+5. **Cycle prevention:** Track the set of song IDs touched in the current recursive run; never re-enqueue a song already in the set.
+
+**When to build:** After phase 8 API validation — only if the single-level pipeline is hitting 60%+ approval rate. The recursive mode multiplies costs by depth, so quality must be proven first.
+
+**CLI preview (future):**
+```bash
+python scripts/run_pipeline.py "Heartless" "Kanye West" --recursive --max-depth 3 --tree-budget 15.00
+```
 
 ---
 
 ### Phase 9 — Frontend Visualization (2-3 weeks)
 
-Goal: Now that the backend works, build the user-facing graph experience.
+Goal: Build the React + TypeScript frontend that talks to the Express API.
 
 Tasks:
-1. Create the `frontend/` folder, set up React + Vite + TypeScript + Tailwind
-2. Build the API client (`frontend/src/api/client.ts`)
-3. Implement the main Sigma.js graph component
-4. Build the song detail panel
-5. Build the element view (follow one element's lineage)
-6. Build the source citation popups
-7. Build the submission form
-8. Build the progress UI (shows pipeline stages in real time)
+1. Create the `frontend/` folder, set up React + Vite + TypeScript
+2. Build the API client (`frontend/src/api/client.ts`) — typed fetch calls to your Express API
+3. Learn React hooks: useState, useEffect for data fetching
+4. Implement the main graph component (Sigma.js or d3-force)
+5. Build the song detail panel (click a node → see its elements and edges)
+6. Build the element view (follow one element's lineage chain)
+7. Build the source citation display (show where each edge's claim comes from)
+8. Build the submission form (POST to /api/submissions)
+9. Build a simple progress indicator (poll GET /api/submissions/:id)
 
 Verification:
-- Visit the frontend, see the seed graph
+- Visit the frontend, see the seed graph rendered
 - Submit a song, watch the pipeline progress, see it appear in the graph
 - Click around — songs, elements, sources all explorable
+- TypeScript types flow from API response to React component props
+
+**Learning milestones in this phase:**
+- React component lifecycle (useEffect for fetching, useState for local state)
+- TypeScript generics (typed API responses)
+- Event handling and conditional rendering
+- Graph visualization libraries (real challenge — callbacks, DOM manipulation)
 
 ---
 
@@ -466,11 +582,14 @@ Key adjustments for this agent-first phasing:
 
 ## What You're Committing To (Revised)
 
+**Dual goals:** Ship a working music lineage graph AND learn TypeScript fullstack development by building the API + frontend yourself.
+
 Realistic time estimate part-time (10-15 hours/week):
 
-- Phases 0-7 (agent pipeline validated): 6-8 weeks
-- Phases 8-11 (full product launch): another 6-8 weeks
-- Total to public launch: 12-16 weeks
+- Phases 0-7 (agent pipeline validated): 6-8 weeks — Python only
+- Phase 8 (TypeScript API): 1-2 weeks — first real TS code
+- Phases 9-11 (frontend + launch): 5-7 weeks — React + TS
+- Total to public launch: 12-17 weeks
 
 Realistic budget:
 - Phases 0-7: $200-400 in API costs (lots of iteration)

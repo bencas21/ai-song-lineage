@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://music:music@localhost:5433/music_lineage"
     anthropic_api_key: str = ""
     google_api_key: str = ""
+    youtube_api_key: str = ""
     max_cost_per_submission_usd: float = 3.00
 
 

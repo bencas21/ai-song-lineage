@@ -10,14 +10,35 @@ Each spec defines: the model, the input contract, the output contract (as JSON s
 - All agents return a `confidence` field (`low | medium | high`) and a `notes` field for free-form caveats.
 - On parse failure, the orchestrator retries once with a "your previous output failed JSON parsing, here it is, fix it" prompt before marking the submission failed.
 
+**Node types in the graph**
+| Kind | Description | `artist` field | `year` field |
+|---|---|---|---|
+| `song` | A specific recording (default) | Artist/band | Release year |
+| `album` | Album (when one track can't represent an innovation) | Artist/band | Release year |
+| `artist` | Artist/producer (influence bridges or terminals) | null | null |
+| `instrument` | Physical instrument or software | null | Invention year |
+
+**Edge types**
+| Edge type | Typical from -> to | Element refs required? |
+|---|---|---|
+| `sampled` | song -> song | Yes |
+| `interpolated` | song -> song | Yes |
+| `covered` | song -> song | Yes |
+| `technique_descent` | song -> song | Yes |
+| `influenced_by` | artist -> artist | No |
+| `first_used_on` | instrument -> song/album | No |
+| `popularized_by` | instrument -> artist | No |
+| `stylistic_homage` | any -> any | Optional |
+| `parallel_evolution` | any -> any | Optional |
+
 ---
 
 ## Agent 1 — Element Decomposer
 
-**Model:** `claude-sonnet-4-6`
-**Tools:** none (no web access — this is pure music-knowledge reasoning)
-**Cost target:** ≤ $0.03 per call
-**Latency target:** < 15s
+**Model:** `claude-haiku-4-5` (with `claude-sonnet-4-6` fallback when no prefetch context)
+**Tools:** `web_search` + `web_fetch` (prefetch step to grab Wikipedia/Genius context)
+**Cost target:** ≤ $0.05 per call (including prefetch)
+**Latency target:** < 20s
 
 ### Input
 ```json
@@ -44,8 +65,7 @@ Each spec defines: the model, the input contract, the output contract (as JSON s
       "name": "Auto-Tune as audible vocal effect",
       "category": "production",
       "description": "Pitch correction set to extreme retune speed, producing the characteristic snap-to-pitch artifact rather than transparent correction.",
-      "role": "central",
-      "specificity_score": 0.9
+      "role": "central"
     }
   ],
   "confidence": "high",
@@ -54,11 +74,11 @@ Each spec defines: the model, the input contract, the output contract (as JSON s
 ```
 
 ### Prompt's job
-1. Identify 4–8 elements that *characterize* this song. Not "drums" — "syncopated 808 kick on the 'and' of 2." Specificity is the whole game.
+1. Identify 1–6 elements that *characterize* this song. Not "drums" — "syncopated 808 kick on the 'and' of 2." Specificity is the whole game. Fewer strong elements beats more weak ones.
 2. Categorize each into one of: `rhythm, melody, harmony, timbre, production, vocal, arrangement, lyric_motif, instrument, sample`.
 3. Mark `role` as `central` (defines the song) or `feature` (notable but not defining) or `background`.
-4. Score each element's specificity 0–1. Anything below 0.5 should be reconsidered or dropped.
-5. Refuse to invent elements: if you don't know the song, say so in `notes` and return `confidence: "low"`.
+4. Refuse to invent elements: if you don't know the song, say so in `notes` and return `confidence: "low"`.
+5. Pre-fetches Wikipedia/Genius context to ground factual claims (samples, gear credits). Filters out session musician credits.
 
 ### Success criteria
 - ≥70% of returned elements would also appear in a domain expert's manual decomposition (measured against seed corpus).
@@ -74,8 +94,8 @@ Each spec defines: the model, the input contract, the output contract (as JSON s
 
 ## Agent 2 — Lineage Researcher
 
-**Model:** `claude-sonnet-4-6` with extended thinking enabled
-**Tools:** Anthropic `web_search` and `web_fetch`
+**Model:** `gemini-2.5-pro` (default) or `claude-sonnet-4-6` (with `--sonnet-researcher`)
+**Tools:** Google Search grounding + `url_context` (Gemini default) or Anthropic `web_search` + `web_fetch` (Sonnet)
 **Cost target:** $0.10–0.30 per element (one researcher call per element)
 **Latency target:** < 90s
 
@@ -106,22 +126,29 @@ Each spec defines: the model, the input contract, the output contract (as JSON s
   "chain": [
     {
       "step": 1,
-      "song_title": "Believe",
-      "song_artist": "Cher",
-      "song_year": 1998,
-      "edge_type": "technique_descent",
+      "node_title": "Believe",
+      "node_artist": "Cher",
+      "node_year": 1998,
+      "node_kind": "song",
+      "description": "Dance-pop single, the first mainstream commercial recording to use Auto-Tune as a deliberate audible vocal effect.",
+      "metadata": {"producer": "Mark Taylor, Brian Rawling"},
+      "step_element_name": "Auto-Tune at retune speed zero",
+      "edge_type": null,
       "edge_to_previous_step": null,
       "rationale": "Anchor — this is the song under study.",
       "sources": []
     },
     {
       "step": 2,
-      "song_title": "Antares Auto-Tune (software release)",
-      "song_artist": "Antares Audio Technologies",
-      "song_year": 1997,
-      "song_kind": "instrument",
-      "edge_type": "instrument_use",
-      "edge_to_previous_step": "Believe used Auto-Tune at extreme retune speed, repurposing the corrective tool as an effect.",
+      "node_title": "Auto-Tune",
+      "node_artist": null,
+      "node_year": 1997,
+      "node_kind": "instrument",
+      "description": "Pitch correction software by Antares Audio Technologies, first released in 1997.",
+      "metadata": {"manufacturer": "Antares Audio Technologies", "inventor": "Andy Hildebrand"},
+      "step_element_name": null,
+      "edge_type": "first_used_on",
+      "edge_to_previous_step": "Believe was the first mainstream commercial use of Auto-Tune as an audible vocal effect.",
       "rationale": "Producer Mark Taylor confirmed in interviews that the vocoder-like effect was Auto-Tune set to retune speed 0.",
       "sources": [
         {
@@ -141,7 +168,7 @@ Each spec defines: the model, the input contract, the output contract (as JSON s
 }
 ```
 
-Chain is ordered from the input song (step 1) backward in time to the origin. 3–7 steps typical.
+Chain is ordered from the input song (step 1) backward in time to the origin. 2-7 steps typical. Steps can be any node type (song, album, artist, instrument).
 
 ### Prompt's job
 1. For the given element in the given song, trace its lineage backward through earlier uses to an origin point (an instrument, a foundational track, or a documented inventor).
@@ -166,8 +193,8 @@ Chain is ordered from the input song (step 1) backward in time to the origin. 3�
 
 ## Agent 3 — Source Validator
 
-**Model:** `gemini-2.5-pro` (different family from Researcher to break shared bias)
-**Tools:** native web fetching (Gemini's URL-context / equivalent)
+**Model:** `gemini-2.5-flash` (default) or `claude-sonnet-4-6` (`--sonnet-validator`)
+**Tools:** Gemini `url_context` (default) or Anthropic `web_fetch` (Sonnet)
 **Cost target:** ≤ $0.05 per chain
 **Latency target:** < 60s
 
@@ -234,11 +261,11 @@ A complete Researcher output object (the `chain` array with all sources).
 {
   "validated_chain": { /* Researcher chain + Validator verifications */ },
   "db_candidates": {
-    "songs": [
+    "nodes": [
       {
         "candidate_for_step": 2,
         "matches": [
-          {"id": 47, "title": "Antares Auto-Tune", "artist": "Antares", "year": 1997, "similarity": 0.94}
+          {"id": 47, "title": "Auto-Tune", "artist": null, "year": 1997, "kind": "instrument", "similarity": 0.94}
         ]
       }
     ],
@@ -254,17 +281,17 @@ A complete Researcher output object (the `chain` array with all sources).
 }
 ```
 
-The orchestrator pre-computes candidates using `pg_trgm` fuzzy match on names and pgvector cosine similarity on element embeddings. Threshold: similarity ≥ 0.75 to be a candidate.
+The orchestrator pre-computes candidates via `fetch_candidates()` in `integrator.py`: pg_trgm fuzzy match (`title || ' ' || coalesce(artist, '')`) for nodes (threshold: similarity >= 0.15, top 5), and Gemini `gemini-embedding-001` cosine similarity across all DB elements for the researched element (via `src/services/embedding.py`, top 5 by cosine score). Element matching uses semantic similarity — not character n-grams — so conceptually equivalent elements with different wording score correctly.
 
 ### Output (the diff)
 ```json
 {
-  "songs": {
+  "nodes": {
     "match_existing": [
-      {"chain_step": 2, "existing_song_id": 47, "match_confidence": "high"}
+      {"chain_step": 2, "existing_node_id": 47, "match_confidence": "high"}
     ],
     "create_new": [
-      {"chain_step": 5, "title": "...", "artist": "...", "year": ..., "kind": "song"}
+      {"chain_step": 5, "title": "...", "artist": "...", "year": ..., "kind": "song", "description": "...", "metadata": null}
     ]
   },
   "elements": {
@@ -275,14 +302,14 @@ The orchestrator pre-computes candidates using `pg_trgm` fuzzy match on names an
       {"chain_step": 5, "name": "...", "category": "...", "description": "..."}
     ]
   },
-  "song_elements": [
-    {"song_ref": {"chain_step": 2}, "element_ref": {"chain_step": 2}, "role": "central"}
+  "node_elements": [
+    {"node_ref": {"chain_step": 2}, "element_ref": {"chain_step": 2}, "role": "central"}
   ],
   "lineage_edges": [
     {
       "from_ref": {"chain_step": 3},
       "to_ref": {"chain_step": 2},
-      "edge_type": "instrument_use",
+      "edge_type": "technique_descent",
       "confidence": "high",
       "is_contested": false,
       "rationale": "...",
@@ -311,8 +338,8 @@ The orchestrator pre-computes candidates using `pg_trgm` fuzzy match on names an
 - **Duplicate creation** — model doesn't trust a 0.83 match and creates a near-duplicate. Tune the prompt to lean toward matching above 0.85.
 - **False matches** — model accepts a wrong top candidate because the similarity number looked high. Require artist+year coherence check.
 
-### Phase 5 TODO — populate `media_url` on new songs
-When the Integrator produces a `create_new` song entry, the orchestrator (not the LLM) should populate `media_url` for the new song node before the diff is applied. Implementation: call the **YouTube Data API v3** `search.list` endpoint with `q="{artist} {title}"`, `type=video`, `maxResults=1`, and store `https://www.youtube.com/watch?v={top_result.videoId}`. Free tier (10k queries/day) is more than enough. Reuses the existing `GOOGLE_API_KEY` env var. On API failure or zero results, fall back to a YouTube search URL: `https://www.youtube.com/results?search_query={url-encoded artist+title}`. Never block the diff on this — log and continue if it fails.
+### Phase 5 — `media_url` auto-population (DONE)
+New song nodes get `media_url` auto-populated via YouTube Data API v3 `search.list` in `apply_diff()`. Falls back to YouTube search URL on failure. See `backend/src/services/youtube.py`.
 
 ---
 
@@ -405,7 +432,8 @@ submission created (queued)
 
 ### Apply (separate function, called manually in early phases)
 - Resolve all `*_ref` to real IDs in a single transaction.
-- Insert new songs/elements/song_elements.
+- Insert new nodes/elements/node_elements.
+- Auto-populate `media_url` on new song nodes via YouTube API.
 - Insert lineage_edges with `submission_id` set.
 - Insert edge_sources, preserving validator_status.
 - Commit. If anything fails, rollback and mark submission `failed`.

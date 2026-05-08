@@ -1,33 +1,38 @@
 -- This file is executed by Postgres on first container init (docker-compose mount).
--- It is the canonical phase-0 schema. The same DDL lives in docs/schema.sql for
--- documentation purposes — keep them in sync until Alembic is wired up in phase 1+.
+-- It is the canonical schema. This is the single source of truth.
 --
--- To re-run after schema changes during phase 0:
---   docker compose down -v   # destroys volume, next 'up' re-runs init
---   docker compose up -d
+-- To re-run after schema changes:
+--   docker compose down && rm -rf db/data && docker compose up -d
+-- WARNING: `down -v` does NOT wipe the DB (data is a bind mount, not a named volume).
 
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
--- songs ---------------------------------------------------------------------
-CREATE TABLE songs (
+-- nodes (formerly "songs") ----------------------------------------------------
+-- Every graph entity: songs, albums, artists, instruments.
+CREATE TABLE nodes (
     id              BIGSERIAL PRIMARY KEY,
     slug            TEXT UNIQUE NOT NULL,
-    title           TEXT NOT NULL,
-    artist          TEXT NOT NULL,
+    title           TEXT NOT NULL,          -- display name for all types
+    artist          TEXT,                   -- nullable: instruments/artists don't have one
     year            INT,
     album           TEXT,
     kind            TEXT NOT NULL DEFAULT 'song'
-                    CHECK (kind IN ('song', 'instrument', 'album', 'movement')),
+                    CHECK (kind IN ('song', 'album', 'artist', 'instrument')),
+    description     TEXT,                   -- standalone one-liner for frontend display
+    metadata        JSONB,                  -- type-specific fields (producer, manufacturer, etc.)
+    genres          TEXT[],
     notes           TEXT,
     media_url       TEXT,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX songs_artist_title_idx ON songs (artist, title);
-CREATE INDEX songs_year_idx ON songs (year);
+CREATE INDEX nodes_title_trgm_idx ON nodes USING gin (title gin_trgm_ops);
+CREATE INDEX nodes_artist_title_idx ON nodes (artist, title);
+CREATE INDEX nodes_year_idx ON nodes (year);
+CREATE INDEX nodes_kind_idx ON nodes (kind);
 
--- elements ------------------------------------------------------------------
+-- elements --------------------------------------------------------------------
 CREATE TABLE elements (
     id              BIGSERIAL PRIMARY KEY,
     slug            TEXT UNIQUE NOT NULL,
@@ -39,25 +44,28 @@ CREATE TABLE elements (
                         'instrument', 'sample'
                     )),
     description     TEXT,
-    embedding       vector(1536),
+    embedding       vector(3072),
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX elements_name_trgm_idx ON elements USING gin (name gin_trgm_ops);
-CREATE INDEX elements_embedding_idx ON elements USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);
+-- Note: embedding index omitted — pgvector caps at 2000 dims for ivfflat/hnsw,
+-- but gemini-embedding-001 uses 3072. Sequential scan is fine for <10k elements.
+-- CREATE INDEX elements_embedding_idx ON elements USING hnsw (embedding vector_cosine_ops);
 CREATE INDEX elements_category_idx ON elements (category);
 
--- song_elements -------------------------------------------------------------
-CREATE TABLE song_elements (
-    song_id         BIGINT NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+-- node_elements (formerly "song_elements") ------------------------------------
+-- Links songs/albums to their elements. Artists and instruments are not decomposed.
+CREATE TABLE node_elements (
+    node_id         BIGINT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
     element_id      BIGINT NOT NULL REFERENCES elements(id) ON DELETE CASCADE,
     role            TEXT,
     notes           TEXT,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (song_id, element_id)
+    PRIMARY KEY (node_id, element_id)
 );
-CREATE INDEX song_elements_element_idx ON song_elements (element_id);
+CREATE INDEX node_elements_element_idx ON node_elements (element_id);
 
--- submissions (declared before lineage_edges; FK target) --------------------
+-- submissions (declared before lineage_edges; FK target) ----------------------
 CREATE TABLE submissions (
     id              BIGSERIAL PRIMARY KEY,
     song_title      TEXT NOT NULL,
@@ -77,6 +85,7 @@ CREATE TABLE submissions (
     validator_output   JSONB,
     integrator_diff    JSONB,
     editor_verdict     JSONB,
+    research_context   JSONB,
     cost_usd_total     NUMERIC(8, 4) NOT NULL DEFAULT 0,
     cost_usd_by_agent  JSONB,
     error_message      TEXT,
@@ -88,33 +97,39 @@ CREATE TABLE submissions (
 CREATE INDEX submissions_status_idx ON submissions (status);
 CREATE INDEX submissions_created_at_idx ON submissions (created_at DESC);
 
--- lineage_edges -------------------------------------------------------------
+-- lineage_edges ---------------------------------------------------------------
+-- Edges point from ancestor (older) to descendant (newer).
+-- Element refs are nullable: artist-to-artist influence edges have no element.
 CREATE TABLE lineage_edges (
     id              BIGSERIAL PRIMARY KEY,
-    from_song_id    BIGINT NOT NULL REFERENCES songs(id) ON DELETE RESTRICT,
-    from_element_id BIGINT NOT NULL REFERENCES elements(id) ON DELETE RESTRICT,
-    to_song_id      BIGINT NOT NULL REFERENCES songs(id) ON DELETE RESTRICT,
-    to_element_id   BIGINT NOT NULL REFERENCES elements(id) ON DELETE RESTRICT,
+    from_node_id    BIGINT NOT NULL REFERENCES nodes(id) ON DELETE RESTRICT,
+    from_element_id BIGINT REFERENCES elements(id) ON DELETE RESTRICT,
+    to_node_id      BIGINT NOT NULL REFERENCES nodes(id) ON DELETE RESTRICT,
+    to_element_id   BIGINT REFERENCES elements(id) ON DELETE RESTRICT,
     edge_type       TEXT NOT NULL
                     CHECK (edge_type IN (
-                        'direct_sample',
-                        'instrument_use',
+                        'sampled',
+                        'interpolated',
+                        'covered',
                         'technique_descent',
+                        'influenced_by',
+                        'first_used_on',
+                        'popularized_by',
                         'stylistic_homage',
                         'parallel_evolution'
                     )),
     confidence      TEXT NOT NULL DEFAULT 'medium'
-                    CHECK (confidence IN ('low', 'medium', 'high')),
+                    CHECK (confidence IN ('low', 'medium', 'high', 'contextual')),
     is_contested    BOOLEAN NOT NULL DEFAULT false,
     rationale       TEXT,
     submission_id   BIGINT REFERENCES submissions(id),
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX lineage_edges_from_idx ON lineage_edges (from_song_id, from_element_id);
-CREATE INDEX lineage_edges_to_idx ON lineage_edges (to_song_id, to_element_id);
+CREATE INDEX lineage_edges_from_idx ON lineage_edges (from_node_id);
+CREATE INDEX lineage_edges_to_idx ON lineage_edges (to_node_id);
 CREATE INDEX lineage_edges_submission_idx ON lineage_edges (submission_id);
 
--- edge_sources --------------------------------------------------------------
+-- edge_sources ----------------------------------------------------------------
 CREATE TABLE edge_sources (
     id              BIGSERIAL PRIMARY KEY,
     edge_id         BIGINT NOT NULL REFERENCES lineage_edges(id) ON DELETE CASCADE,
@@ -141,7 +156,7 @@ CREATE TABLE edge_sources (
 CREATE INDEX edge_sources_edge_idx ON edge_sources (edge_id);
 CREATE INDEX edge_sources_status_idx ON edge_sources (validator_status);
 
--- agent_runs ----------------------------------------------------------------
+-- agent_runs ------------------------------------------------------------------
 CREATE TABLE agent_runs (
     id              BIGSERIAL PRIMARY KEY,
     submission_id   BIGINT REFERENCES submissions(id) ON DELETE CASCADE,

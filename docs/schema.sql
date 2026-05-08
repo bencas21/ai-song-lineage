@@ -22,7 +22,8 @@ CREATE TABLE songs (
     year            INT,                              -- release year, nullable for unknown
     album           TEXT,
     kind            TEXT NOT NULL DEFAULT 'song'
-                    CHECK (kind IN ('song', 'instrument', 'album', 'movement')),
+                    CHECK (kind IN ('song', 'instrument', 'album')),
+    genres          TEXT[],                           -- e.g. ARRAY['hip-hop', 'soul'] — optional, for UI filtering
     notes           TEXT,                             -- editorial notes, optional
     media_url       TEXT,                             -- canonical "listen here" link (typically YouTube)
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),

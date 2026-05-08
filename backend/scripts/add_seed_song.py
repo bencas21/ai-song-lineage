@@ -1,20 +1,23 @@
-"""Load seed song JSON files into the database.
+"""Load seed node JSON files into the database.
 
 Usage (from backend/):
     python scripts/add_seed_song.py ../seed/songs/tr-808.json
     python scripts/add_seed_song.py ../seed/songs/                # whole directory
 
 Idempotent. Re-running on the same file is safe:
-  - songs and elements upsert by slug
-  - song_elements link inserted with ON CONFLICT DO NOTHING
+  - nodes upsert by slug
+  - elements upsert by slug
+  - node_elements link inserted with ON CONFLICT DO NOTHING
   - lineage_edges deduped by (from, to, edge_type) tuple
   - edge_sources deduped by (edge_id, url)
 
 Order of operations across a directory:
-  1. all songs
+  1. all nodes
   2. all elements
-  3. all song_elements links
+  3. all node_elements links
   4. all edges + sources (so cross-file edge targets resolve)
+
+Accepts both "song" and "node" as the top-level key for backward compat.
 """
 
 from __future__ import annotations
@@ -30,7 +33,7 @@ from rich.console import Console
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from src.db.models import EdgeSource, Element, LineageEdge, Song, SongElement
+from src.db.models import EdgeSource, Element, LineageEdge, Node, NodeElement
 from src.db.session import SessionLocal
 
 console = Console()
@@ -48,35 +51,46 @@ def load_files(arg: Path) -> list[tuple[Path, dict]]:
     return out
 
 
-def upsert_song(session, data: dict) -> Song:
-    s = data["song"]
+def _get_node_data(data: dict) -> dict:
+    """Extract node data from either 'node' or 'song' top-level key."""
+    return data.get("node", data.get("song", {}))
+
+
+def upsert_node(session, data: dict) -> Node:
+    n = _get_node_data(data)
     stmt = (
-        pg_insert(Song)
+        pg_insert(Node)
         .values(
-            slug=s["slug"],
-            title=s["title"],
-            artist=s["artist"],
-            year=s.get("year"),
-            album=s.get("album"),
-            kind=s.get("kind", "song"),
-            notes=s.get("notes"),
-            media_url=s.get("media_url"),
+            slug=n["slug"],
+            title=n["title"],
+            artist=n.get("artist"),
+            year=n.get("year"),
+            album=n.get("album"),
+            kind=n.get("kind", "song"),
+            description=n.get("description"),
+            metadata_=n.get("metadata"),
+            genres=n.get("genres"),
+            notes=n.get("notes"),
+            media_url=n.get("media_url"),
         )
         .on_conflict_do_update(
             index_elements=["slug"],
             set_={
-                "title": s["title"],
-                "artist": s["artist"],
-                "year": s.get("year"),
-                "album": s.get("album"),
-                "kind": s.get("kind", "song"),
-                "notes": s.get("notes"),
-                "media_url": s.get("media_url"),
+                "title": n["title"],
+                "artist": n.get("artist"),
+                "year": n.get("year"),
+                "album": n.get("album"),
+                "kind": n.get("kind", "song"),
+                "description": n.get("description"),
+                "metadata": n.get("metadata"),
+                "genres": n.get("genres"),
+                "notes": n.get("notes"),
+                "media_url": n.get("media_url"),
             },
         )
     )
     session.execute(stmt)
-    return session.scalar(select(Song).where(Song.slug == s["slug"]))
+    return session.scalar(select(Node).where(Node.slug == n["slug"]))
 
 
 def upsert_element(session, e: dict) -> Element:
@@ -101,22 +115,22 @@ def upsert_element(session, e: dict) -> Element:
     return session.scalar(select(Element).where(Element.slug == e["slug"]))
 
 
-def link_song_element(session, song_id: int, element_id: int, role: str | None, notes: str | None) -> None:
+def link_node_element(session, node_id: int, element_id: int, role: str | None, notes: str | None) -> None:
     stmt = (
-        pg_insert(SongElement)
-        .values(song_id=song_id, element_id=element_id, role=role, notes=notes)
+        pg_insert(NodeElement)
+        .values(node_id=node_id, element_id=element_id, role=role, notes=notes)
         .on_conflict_do_update(
-            index_elements=["song_id", "element_id"],
+            index_elements=["node_id", "element_id"],
             set_={"role": role, "notes": notes},
         )
     )
     session.execute(stmt)
 
 
-def sync_song_elements(session, song_id: int, current_element_ids: set[int]) -> int:
-    """Remove song_element links that aren't in the JSON anymore. Returns count removed."""
+def sync_node_elements(session, node_id: int, current_element_ids: set[int]) -> int:
+    """Remove node_element links that aren't in the JSON anymore. Returns count removed."""
     existing = session.scalars(
-        select(SongElement).where(SongElement.song_id == song_id)
+        select(NodeElement).where(NodeElement.node_id == node_id)
     ).all()
     removed = 0
     for row in existing:
@@ -128,31 +142,33 @@ def sync_song_elements(session, song_id: int, current_element_ids: set[int]) -> 
 
 def find_or_create_edge(
     session,
-    from_song_id: int,
-    from_element_id: int,
-    to_song_id: int,
-    to_element_id: int,
+    from_node_id: int,
+    from_element_id: int | None,
+    to_node_id: int,
+    to_element_id: int | None,
     edge_type: str,
     confidence: str,
     is_contested: bool,
     rationale: str | None,
 ) -> tuple[LineageEdge, bool]:
     """Returns (edge, created)."""
-    existing = session.scalar(
-        select(LineageEdge).where(
-            LineageEdge.from_song_id == from_song_id,
-            LineageEdge.from_element_id == from_element_id,
-            LineageEdge.to_song_id == to_song_id,
-            LineageEdge.to_element_id == to_element_id,
-            LineageEdge.edge_type == edge_type,
-        )
+    query = select(LineageEdge).where(
+        LineageEdge.from_node_id == from_node_id,
+        LineageEdge.to_node_id == to_node_id,
+        LineageEdge.edge_type == edge_type,
     )
+    if from_element_id is not None:
+        query = query.where(LineageEdge.from_element_id == from_element_id)
+    if to_element_id is not None:
+        query = query.where(LineageEdge.to_element_id == to_element_id)
+
+    existing = session.scalar(query)
     if existing is not None:
         return existing, False
     edge = LineageEdge(
-        from_song_id=from_song_id,
+        from_node_id=from_node_id,
         from_element_id=from_element_id,
-        to_song_id=to_song_id,
+        to_node_id=to_node_id,
         to_element_id=to_element_id,
         edge_type=edge_type,
         confidence=confidence,
@@ -208,12 +224,12 @@ def sync_sources(session, edge_id: int, srcs: list[dict]) -> tuple[int, int]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Load seed song JSON files into the DB.")
+    parser = argparse.ArgumentParser(description="Load seed node JSON files into the DB.")
     parser.add_argument("path", type=Path, help="A JSON file or a directory of JSON files.")
     args = parser.parse_args()
 
     if not args.path.exists():
-        console.print(f"[red]✗[/red] not found: {args.path}")
+        console.print(f"[red]x[/red] not found: {args.path}")
         return 1
 
     files = load_files(args.path)
@@ -221,59 +237,80 @@ def main() -> int:
         console.print(f"[yellow]no JSON files found at {args.path}[/yellow]")
         return 0
 
-    songs_seen = 0
+    nodes_seen = 0
     elements_seen = 0
-    song_elements_unlinked = 0
+    node_elements_unlinked = 0
     edges_created = 0
     edges_existing = 0
     sources_added = 0
     sources_removed = 0
 
     with SessionLocal() as session:
-        # Pass 1: songs + elements + song_elements links across every file.
+        # Pass 1: nodes + elements + node_elements links across every file.
         for path, data in files:
-            song = upsert_song(session, data)
-            songs_seen += 1
+            node = upsert_node(session, data)
+            nodes_seen += 1
             current_element_ids: set[int] = set()
             for e in data.get("elements", []):
                 elem = upsert_element(session, e)
-                link_song_element(session, song.id, elem.id, e.get("role"), e.get("notes"))
+                link_node_element(session, node.id, elem.id, e.get("role"), e.get("notes"))
                 current_element_ids.add(elem.id)
                 elements_seen += 1
-            song_elements_unlinked += sync_song_elements(session, song.id, current_element_ids)
-            console.print(f"[green]✓[/green] loaded song [cyan]{data['song']['slug']}[/cyan] from {path.name}")
+            node_elements_unlinked += sync_node_elements(session, node.id, current_element_ids)
+            node_data = _get_node_data(data)
+            console.print(f"[green]ok[/green] loaded node [cyan]{node_data['slug']}[/cyan] ({node_data.get('kind', 'song')}) from {path.name}")
         session.flush()
 
-        # Pass 2: edges + sources (now every referenced song/element exists).
+        # Pass 2: edges + sources (now every referenced node/element exists).
         for path, data in files:
             for ed in data.get("edges", []):
-                from_song = session.scalar(select(Song).where(Song.slug == ed["from_song"]))
-                from_elem = session.scalar(select(Element).where(Element.slug == ed["from_element"]))
-                to_song = session.scalar(select(Song).where(Song.slug == ed["to_song"]))
-                to_elem = session.scalar(select(Element).where(Element.slug == ed["to_element"]))
-                missing = [
-                    label
-                    for label, val in [
-                        (f"from_song={ed['from_song']}", from_song),
-                        (f"from_element={ed['from_element']}", from_elem),
-                        (f"to_song={ed['to_song']}", to_song),
-                        (f"to_element={ed['to_element']}", to_elem),
-                    ]
-                    if val is None
-                ]
+                # Support both old format (from_song/to_song) and new (from_node/to_node)
+                from_node_slug = ed.get("from_node", ed.get("from_song"))
+                to_node_slug = ed.get("to_node", ed.get("to_song"))
+                from_elem_slug = ed.get("from_element")
+                to_elem_slug = ed.get("to_element")
+
+                from_node = session.scalar(select(Node).where(Node.slug == from_node_slug))
+                to_node = session.scalar(select(Node).where(Node.slug == to_node_slug))
+
+                # Element refs are optional for non-song edges
+                from_elem = None
+                to_elem = None
+                if from_elem_slug:
+                    from_elem = session.scalar(select(Element).where(Element.slug == from_elem_slug))
+                if to_elem_slug:
+                    to_elem = session.scalar(select(Element).where(Element.slug == to_elem_slug))
+
+                missing = []
+                if from_node is None:
+                    missing.append(f"from_node={from_node_slug}")
+                if to_node is None:
+                    missing.append(f"to_node={to_node_slug}")
+                if from_elem_slug and from_elem is None:
+                    missing.append(f"from_element={from_elem_slug}")
+                if to_elem_slug and to_elem is None:
+                    missing.append(f"to_element={to_elem_slug}")
+
                 if missing:
                     console.print(
-                        f"[red]✗[/red] {path.name}: edge skipped, unresolved refs: {', '.join(missing)}"
+                        f"[red]x[/red] {path.name}: edge skipped, unresolved refs: {', '.join(missing)}"
                     )
                     continue
 
+                # Map old edge type names to new
+                edge_type = ed["edge_type"]
+                if edge_type == "direct_sample":
+                    edge_type = "sampled"
+                elif edge_type == "instrument_use":
+                    edge_type = "technique_descent"
+
                 edge, created = find_or_create_edge(
                     session,
-                    from_song.id,
-                    from_elem.id,
-                    to_song.id,
-                    to_elem.id,
-                    ed["edge_type"],
+                    from_node.id,
+                    from_elem.id if from_elem else None,
+                    to_node.id,
+                    to_elem.id if to_elem else None,
+                    edge_type,
                     ed.get("confidence", "medium"),
                     ed.get("is_contested", False),
                     ed.get("rationale"),
@@ -291,8 +328,8 @@ def main() -> int:
 
     console.print()
     console.print(
-        f"[bold]Loaded[/bold]: {songs_seen} song file(s), {elements_seen} element link(s), "
-        f"[red]{song_elements_unlinked} stale link(s) removed[/red]"
+        f"[bold]Loaded[/bold]: {nodes_seen} node file(s), {elements_seen} element link(s), "
+        f"[red]{node_elements_unlinked} stale link(s) removed[/red]"
     )
     console.print(
         f"[bold]Edges[/bold]: [green]{edges_created} created[/green], "

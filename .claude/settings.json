@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(cd backend && PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/inspect_db.py)",
+      "Bash(cd backend && PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/test_db.py)",
+      "Bash(docker compose up -d)",
+      "Bash(docker compose down)",
+      "Bash(docker compose logs postgres)",
+      "Bash(docker compose ps)"
+    ]
+  }
+}
