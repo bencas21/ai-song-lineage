@@ -412,59 +412,26 @@ Key optimizations applied during validation:
 
 ---
 
-### Phase 8 — TypeScript API Layer (1-2 weeks) ⬅️ NEXT
+### Phase 8 — TypeScript API Layer ✅ DONE
 
-Goal: Build the Express + TypeScript API that reads from the same Postgres the Python pipeline writes to. This is where TypeScript learning begins.
+Goal: Build the Express + TypeScript API that reads from the same Postgres the Python pipeline writes to.
 
-**Why TypeScript here (not Python/FastAPI):** A secondary goal of this project is learning TypeScript fundamentals — async/await, types, fullstack patterns. The API layer is the right place to learn because it's pure CRUD + graph queries, not LLM orchestration. The Python agent pipeline stays as-is.
-
-Tasks:
-1. Create `api/` folder at repo root. Set up Node.js + TypeScript + Express project (`package.json`, `tsconfig.json`)
-2. Define TypeScript interfaces for songs, elements, edges, submissions (mirrors the Postgres schema)
-3. Set up a Postgres client (e.g., `pg` or `postgres.js`) with typed queries
-4. Create API routes:
-   - `GET /api/graph` — returns nodes + edges for visualization
-   - `GET /api/songs/:id` — song detail with elements and edges
-   - `GET /api/elements/:id` — element detail with lineage connections
-   - `POST /api/submissions` — accepts song title + artist, inserts a submission row for the Python pipeline to pick up
-   - `GET /api/submissions/:id` — returns pipeline status and result
-5. Learn and apply async/await patterns for all DB queries
-6. Test all endpoints with curl or a REST client
-7. Wire the Python orchestrator to poll for `queued` submissions (or keep using CLI — the API just inserts rows)
-
-Verification:
-- `GET /api/graph` returns the seed corpus as JSON
-- `GET /api/songs/:id` returns a song with its elements and edges
-- TypeScript compiler catches type errors (no `any` escape hatches)
-- You understand how async/await works in Express route handlers
-
-**Learning milestones in this phase:**
-- Writing TypeScript interfaces from scratch
-- Understanding `async (req, res) => {}` patterns
-- Connecting to Postgres from Node.js
-- Error handling with try/catch in async functions
-
-#### Phase 8 extension — Recursive Graph Expansion
-
-**Vision:** A submission doesn't just add one song's lineage. Every new song node the Integrator creates (a previously-unknown ancestor) becomes a candidate for its own pipeline run, expanding the tree backward automatically until all branches reach known seeds or documented origins.
-
-**How it works:**
-1. After `apply_diff()` commits a new song node that was `create_new` (not a seed), enqueue it as a candidate for recursive expansion.
-2. The Orchestrator checks: is this song already a fully-researched node (has outgoing lineage edges)? If yes, skip. If no, submit it to the full Decomposer → Researcher → Validator → Integrator → Editor pipeline.
-3. **Termination anchors:** Any song already in the DB (seed corpus or previously researched) stops the recursion — its lineage is already known. Songs with `song_kind = "instrument"` also terminate (instruments are origins by definition).
-4. **Cost guard:** Add a `max_depth` parameter (default 3) and a `tree_budget_usd` cap per root submission. Abort recursive expansion when either limit is hit; log the cutoff in the submission record.
-5. **Cycle prevention:** Track the set of song IDs touched in the current recursive run; never re-enqueue a song already in the set.
-
-**When to build:** After phase 8 API validation — only if the single-level pipeline is hitting 60%+ approval rate. The recursive mode multiplies costs by depth, so quality must be proven first.
-
-**CLI preview (future):**
-```bash
-python scripts/run_pipeline.py "Heartless" "Kanye West" --recursive --max-depth 3 --tree-budget 15.00
-```
+Results (2026-05-08):
+- `api/` folder created at repo root. Node.js + TypeScript + Express.
+- TypeScript interfaces defined for all schema types (`Node`, `Element`, `LineageEdge`, `EdgeSource`, `Submission`).
+- Postgres client via `pg` with typed queries (`pool.query<T>`).
+- Routes implemented and tested:
+  - `GET /api/graph` — all nodes + edges
+  - `GET /api/nodes/:id` — node with elements and edges
+  - `GET /api/elements/:id` — element with lineage edges
+  - `POST /api/submissions` — inserts a queued submission row
+  - `GET /api/submissions/:id` — submission status
+- TypeScript compiler clean (`tsc --noEmit` passes with `strict: true`, no `any` escapes).
+- Recursive graph expansion moved to Phase 9.5 (its own phase after the frontend).
 
 ---
 
-### Phase 9 — Frontend Visualization (2-3 weeks)
+### Phase 9 — Frontend Visualization (2-3 weeks) ⬅️ NEXT
 
 Goal: Build the React + TypeScript frontend that talks to the Express API.
 
@@ -490,6 +457,29 @@ Verification:
 - TypeScript generics (typed API responses)
 - Event handling and conditional rendering
 - Graph visualization libraries (real challenge — callbacks, DOM manipulation)
+
+---
+
+### Phase 9.5 — Recursive Graph Expansion (1 week)
+
+Goal: Every new node the pipeline creates becomes a candidate for its own pipeline run, expanding the graph backward automatically until all branches reach known seeds or documented origins.
+
+**How it works:**
+1. After `apply_diff()` commits a new node that was `create_new` (not a seed), enqueue it as a candidate for recursive expansion.
+2. The Orchestrator checks: does this node already have outgoing lineage edges? If yes, skip. If no, submit it to the full pipeline.
+3. **Termination anchors:** Any node already in the DB stops the recursion — its lineage is already known. Nodes with `kind = "instrument"` also terminate (instruments are origins by definition).
+4. **Cost guard:** Add a `max_depth` parameter (default 3) and a `tree_budget_usd` cap per root submission. Abort recursive expansion when either limit is hit; log the cutoff in the submission record.
+5. **Cycle prevention:** Track the set of node IDs touched in the current recursive run; never re-enqueue a node already in the set.
+
+**CLI:**
+```bash
+python scripts/run_pipeline.py "Heartless" "Kanye West" --recursive --max-depth 3 --tree-budget 15.00
+```
+
+Verification:
+- Submitting one song expands the graph 2-3 levels deep automatically
+- Cost stays within `--tree-budget`
+- No duplicate nodes or infinite loops
 
 ---
 
